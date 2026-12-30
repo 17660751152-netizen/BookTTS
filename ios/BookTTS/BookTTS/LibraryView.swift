@@ -23,7 +23,7 @@ struct LibraryView: View {
     private var generatingJobs: [JobInfo] {
         remoteJobs.filter { j in
             let stage = j.stage ?? ""
-            if stage == "done" { return false }
+            if stage == "done" || stage == "cancelled" { return false }
             let jid = j.job_id ?? ""
             return !remotePacks.contains { $0.id == jid }
         }
@@ -62,6 +62,13 @@ struct LibraryView: View {
                                 JobProgressRow(job: j)
                             }
                             .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    cancelJob(j)
+                                } label: {
+                                    Label("取消生成", systemImage: "xmark.circle")
+                                }
+                            }
                         }
                     }
                 }
@@ -217,6 +224,18 @@ struct LibraryView: View {
         }
     }
 
+    func cancelJob(_ j: JobInfo) {
+        guard let cfg = servers.current(), let jid = j.job_id, !jid.isEmpty else { return }
+        Task {
+            do {
+                try await TTSClient(config: cfg).cancelJob(id: jid)
+            } catch {
+                await MainActor.run { importError = "取消失败：\(error.localizedDescription)" }
+            }
+            refreshRemote()
+        }
+    }
+
     func downloadPack(_ p: PackInfo) {
         guard let cfg = servers.current() else { return }
         downloading = p.id
@@ -254,6 +273,8 @@ struct JobProgressRow: View {
     private var stageText: String {
         let stage = job.stage ?? ""
         if stage == "error" { return "生成失败" + (job.error.map { "：\($0)" } ?? "") }
+        if stage == "cancelling" { return "正在取消…" }
+        if stage == "cancelled" { return "已取消" }
         if stage == "queued" { return "排队中…" }
         if stage == "parsing" { return "正在解析书籍…" }
         if let done = job.done_chapters, let total = job.total_chapters, total > 0 {

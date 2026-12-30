@@ -347,6 +347,20 @@ def bookpack_job(job_id: str, authorization: str = Header(None), x_token: str = 
     return j
 
 
+@app.post("/v1/bookpack/jobs/{job_id}/cancel")
+def bookpack_job_cancel(job_id: str, authorization: str = Header(None), x_token: str = Header(None), token: str = Query(None)):
+    _auth(authorization, x_token, token)
+    if "/" in job_id or ".." in job_id:
+        raise HTTPException(400, "bad id")
+    j = builder.get_job(job_id)
+    if not j:
+        raise HTTPException(404, "job not found")
+    if j.get("stage") in ("done", "error", "cancelled"):
+        return {"ok": True, "stage": j.get("stage")}
+    builder.cancel_job(job_id)
+    return {"ok": True, "stage": "cancelling"}
+
+
 @app.get("/v1/bookpack/jobs/{job_id}/chapters")
 def bookpack_job_chapters(job_id: str, authorization: str = Header(None), x_token: str = Header(None), token: str = Query(None)):
     """已生成完毕的章节列表（用于“边生成边听”：生成完一章立即可取）。"""

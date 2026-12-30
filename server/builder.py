@@ -346,6 +346,18 @@ def _normalize_chapters(chapters, big_chars=3500, chunk_chars=1500):
 # ---------------- 构建任务 ----------------
 JOBS = {}
 JOBS_LOCK = threading.Lock()
+CANCELLED = set()
+
+
+def cancel_job(job_id):
+    with JOBS_LOCK:
+        CANCELLED.add(job_id)
+    _job_update(job_id, stage="cancelling", progress_text="正在取消…")
+
+
+def _is_cancelled(job_id):
+    with JOBS_LOCK:
+        return job_id in CANCELLED
 
 
 def _job_update(job_id, **kw):
@@ -409,6 +421,9 @@ def build_bookpack(job_id, epub_path, voice, language, engine):
         cum_audio = 0.0
         cum_gen = 0.0
         for i, ch in enumerate(chapters):
+            if _is_cancelled(job_id):
+                _job_update(job_id, stage="cancelled", progress_text="已取消")
+                return
             idx = i + 1
             m4a = os.path.join(audio_dir, f"{idx:04d}.m4a")
             tl_path = os.path.join(tl_dir, f"{idx:04d}.json")
@@ -424,6 +439,9 @@ def build_bookpack(job_id, epub_path, voice, language, engine):
             if ch_dur is None:
                 _job_update(job_id, progress_text=f"合成第 {idx}/{len(chapters)} 章：{ch['title'][:16]}")
                 wav, sr, m = engine.synthesize(text, voice, language, None)
+                if _is_cancelled(job_id):
+                    _job_update(job_id, stage="cancelled", progress_text="已取消")
+                    return
                 ch_dur = m["duration"]
                 cum_gen += m["gen_seconds"]
                 # 写 wav → 转 m4a → 删 wav

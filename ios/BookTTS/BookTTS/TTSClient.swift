@@ -165,6 +165,14 @@ struct TTSClient {
         return try JSONDecoder().decode(JobInfo.self, from: d)
     }
 
+    /// 取消电脑上正在生成的任务
+    func cancelJob(id: String) async throws {
+        var r = req("/v1/bookpack/jobs/\(id)/cancel", method: "POST")
+        r.timeoutInterval = 12
+        let (d, resp) = try await URLSession.shared.data(for: r)
+        try check(d, resp)
+    }
+
     /// 边生成边听：已生成完毕的章节列表
     func jobChapters(id: String) async throws -> JobChaptersInfo {
         var r = req("/v1/bookpack/jobs/\(id)/chapters")

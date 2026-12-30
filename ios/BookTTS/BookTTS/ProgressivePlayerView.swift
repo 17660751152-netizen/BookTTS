@@ -70,6 +70,7 @@ final class ProgressivePlayer: ObservableObject {
                     self.doneChapters = done
                     self.totalChapters = max(total, done)
                     if info.stage == "error" { self.failure = "电脑端合成失败，请回书架重新导入" }
+                    if info.stage == "cancelled" { self.failure = "电脑端已取消这个任务" }
                     if self.currentIndex == nil && self.queue.isEmpty {
                         self.status = done > 0 ? "正在下载第 1 章…" : "等电脑生成第 1 章中，生成完会自动开始播放…"
                     }
