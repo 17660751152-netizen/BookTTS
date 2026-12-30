@@ -11,6 +11,10 @@ struct ImportBuildView: View {
     @State private var running = false
     @State private var errorText: String?
     @State private var doneTitle: String?
+    @State private var jobID: String?
+    @State private var jobProgress: JobInfo?
+    @State private var showPlayer = false
+    @State private var jobDone = false
 
     var body: some View {
         NavigationStack {
@@ -24,6 +28,13 @@ struct ImportBuildView: View {
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
+                if let j = jobProgress, let done = j.done_chapters, let total = j.total_chapters,
+                   done > 0, total > done, j.stage != "done", j.stage != "error" {
+                    Button("边生成边听：先听已生成的 \(done) 章") {
+                        showPlayer = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
                 if let e = errorText {
                     Text(e)
                         .font(.footnote)
@@ -41,6 +52,13 @@ struct ImportBuildView: View {
                 }
             }
             .onAppear { start() }
+            .fullScreenCover(isPresented: $showPlayer, onDismiss: {
+                if jobDone { onDone() }
+            }) {
+                if let jid = jobID, let cfg = servers.current() {
+                    ProgressivePlayerView(jobID: jid, config: cfg)
+                }
+            }
         }
     }
 
@@ -95,13 +113,29 @@ struct ImportBuildView: View {
             do {
                 let data = try await readPickedFile(fileURL)
                 let client = TTSClient(config: cfg)
-                let jobID = try await client.uploadEpub(data: data, filename: fileURL.lastPathComponent)
+                let jid = try await client.uploadEpub(data: data, filename: fileURL.lastPathComponent)
+                await MainActor.run { jobID = jid }
+                var pollFails = 0
                 while true {
                     try await Task.sleep(nanoseconds: 1_500_000_000)
-                    let j = try await client.job(id: jobID)
+                    let j: JobInfo
+                    do {
+                        j = try await client.job(id: jid)
+                        pollFails = 0
+                    } catch {
+                        // 隧道偶尔抖一下，重试几次再报错
+                        pollFails += 1
+                        if pollFails >= 6 { throw error }
+                        continue
+                    }
                     await MainActor.run {
+                        jobProgress = j
                         progress = min(1, max(0, (j.percent ?? 0) / 100.0))
-                        if let pt = j.progress_text, !pt.isEmpty { status = pt }
+                        if let done = j.done_chapters, let total = j.total_chapters, total > 0 {
+                            status = "已完成 \(done)/\(total) 章" + (j.progress_text.map { " · \($0)" } ?? "")
+                        } else if let pt = j.progress_text, !pt.isEmpty {
+                            status = pt
+                        }
                     }
                     if j.stage == "error" {
                         throw NSError(domain: "BookTTS", code: 2,
@@ -112,7 +146,7 @@ struct ImportBuildView: View {
                             status = "下载有声书到本机…"
                             progress = 1
                         }
-                        let tmp = try await client.downloadPack(id: j.pack_id ?? jobID)
+                        let tmp = try await client.downloadPack(id: j.pack_id ?? jid)
                         await MainActor.run {
                             do {
                                 try library.importBookpack(from: tmp)
@@ -120,7 +154,8 @@ struct ImportBuildView: View {
                                 doneTitle = j.title ?? fileURL.lastPathComponent
                                 status = "已存入书架，可离线收听"
                                 running = false
-                                onDone()
+                                jobDone = true
+                                if !showPlayer { onDone() }
                             } catch {
                                 errorText = error.localizedDescription
                                 running = false

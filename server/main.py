@@ -101,6 +101,26 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="BookTTS", version=SPEC_VERSION, lifespan=lifespan)
 
 
+@app.middleware("http")
+async def _debug_upload(request: Request, call_next):
+    if request.method == "POST" and request.url.path.endswith("/bookpack/build"):
+        dbg = os.path.join(ROOT, "logs", "upload_debug.log")
+        try:
+            with open(dbg, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%H:%M:%S')} START cl={request.headers.get('content-length')} te={request.headers.get('transfer-encoding')} expect={request.headers.get('expect')} ua={request.headers.get('user-agent','')[:60]}\n")
+        except Exception:
+            pass
+        t0 = time.time()
+        resp = await call_next(request)
+        try:
+            with open(dbg, "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%H:%M:%S')} END status={resp.status_code} elapsed={time.time()-t0:.1f}s\n")
+        except Exception:
+            pass
+        return resp
+    return await call_next(request)
+
+
 # ---------------- 鉴权 ----------------
 def check_token(authorization: str = None, x_token: str = None, token: str = None):
     got = None
@@ -325,6 +345,56 @@ def bookpack_job(job_id: str, authorization: str = Header(None), x_token: str = 
     if not j:
         raise HTTPException(404, "job not found")
     return j
+
+
+@app.get("/v1/bookpack/jobs/{job_id}/chapters")
+def bookpack_job_chapters(job_id: str, authorization: str = Header(None), x_token: str = Header(None), token: str = Query(None)):
+    """已生成完毕的章节列表（用于“边生成边听”：生成完一章立即可取）。"""
+    _auth(authorization, x_token, token)
+    if "/" in job_id or ".." in job_id:
+        raise HTTPException(400, "bad id")
+    j = builder.get_job(job_id)
+    if not j:
+        raise HTTPException(404, "job not found")
+    work = os.path.join(builder.WORK_DIR, job_id)
+    titles = j.get("chapter_titles") or []
+    done = int(j.get("done_chapters") or 0)
+    chapters = []
+    for i in range(done):
+        idx = i + 1
+        m4a = os.path.join(work, "audio", f"{idx:04d}.m4a")
+        if not os.path.exists(m4a):
+            continue
+        title = titles[i] if i < len(titles) else f"第{idx}节"
+        dur = None
+        try:
+            tl = json.load(open(os.path.join(work, "timeline", f"{idx:04d}.json"), encoding="utf-8"))
+            title = tl.get("title") or title
+            dur = tl.get("duration")
+        except Exception:
+            pass
+        chapters.append({"index": i, "title": title, "duration": dur})
+    return {"job_id": job_id, "stage": j.get("stage"), "filename": j.get("filename"),
+            "title": j.get("title") or "",
+            "total_chapters": j.get("total_chapters") or len(titles),
+            "done_chapters": done, "chapters": chapters}
+
+
+@app.get("/v1/bookpack/jobs/{job_id}/chapters/{idx}/audio")
+def bookpack_job_chapter_audio(job_id: str, idx: int, authorization: str = Header(None), x_token: str = Header(None), token: str = Query(None)):
+    """取某一章的 m4a（仅已生成的章节可用）。"""
+    _auth(authorization, x_token, token)
+    if "/" in job_id or ".." in job_id:
+        raise HTTPException(400, "bad id")
+    j = builder.get_job(job_id)
+    if not j:
+        raise HTTPException(404, "job not found")
+    if idx < 0 or idx >= int(j.get("done_chapters") or 0):
+        raise HTTPException(404, "chapter not ready")
+    path = os.path.join(builder.WORK_DIR, job_id, "audio", f"{idx + 1:04d}.m4a")
+    if not os.path.exists(path):
+        raise HTTPException(404, "audio not found")
+    return FileResponse(path, media_type="audio/mp4")
 
 
 @app.get("/v1/bookpack/list")

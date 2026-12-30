@@ -268,7 +268,79 @@ def parse_epub(path: str):
         if not title:
             title = paras[0][:30] if len(paras[0]) <= 40 else f"第{len(chapters)+1}节"
         chapters.append({"title": title, "paragraphs": paras})
+    z.close()
+    chapters = _normalize_chapters(chapters)
     return meta, cover_bytes, chapters
+
+
+# 章节标题行正则：“第一章 xxx”“第三部 谁识庐山真面目”“序”“前言”“后记”等
+_CH_HEAD_RE = re.compile(
+    r'^(第\s*[0-9一二三四五六七八九十百千万零〇两]{1,8}\s*[部卷篇章回节集]'
+    r'(?:[\s:：、.．\-—]+|$)|序[言幕]?$|自序$|前言$|后记$|后序$|尾声$|引言$|楔子$|附录[一二三四五六七八九十0-9]*$)')
+
+
+def _split_by_headings(ch):
+    """单章里如果含“第X章/第X部”等标题段，则拆成多章；拆不动返回 None。"""
+    paras = ch["paragraphs"]
+    marks = []
+    for i, p in enumerate(paras):
+        t = p.strip()
+        if 0 < len(t) <= 40 and _CH_HEAD_RE.match(t):
+            marks.append(i)
+    if len(marks) < 2:
+        return None
+    out = []
+    if marks[0] > 0:
+        out.append({"title": ch["title"], "paragraphs": paras[:marks[0]]})
+    for k, start in enumerate(marks):
+        end = marks[k + 1] if k + 1 < len(marks) else len(paras)
+        out.append({"title": paras[start].strip()[:30], "paragraphs": paras[start:end]})
+    return out
+
+
+def _chunk_by_size(ch, max_chars=4000):
+    """没有标题可拆时，按段落边界把大章切成约 max_chars 字的“节”。"""
+    parts = []
+    buf, buf_len = [], 0
+    for p in ch["paragraphs"]:
+        if buf and buf_len + len(p) > max_chars:
+            parts.append(buf)
+            buf, buf_len = [], 0
+        buf.append(p)
+        buf_len += len(p)
+    if buf:
+        parts.append(buf)
+    if len(parts) <= 1:
+        return [ch]
+    base = (ch.get("title") or "").strip()
+    out = []
+    for i, b in enumerate(parts):
+        t = f"{base}（{i+1}/{len(parts)}）" if (base and len(base) <= 12) else f"第{i+1}节"
+        out.append({"title": t, "paragraphs": b})
+    return out
+
+
+def _normalize_chapters(chapters, big_chars=3500, chunk_chars=1500):
+    """把过大的章节拆小：优先按标题行拆，其次按字数切节。保证每章在合理时长内（可边生成边听）。"""
+    out = []
+    for ch in chapters:
+        total = sum(len(p) for p in ch["paragraphs"])
+        if total <= big_chars:
+            out.append(ch)
+            continue
+        subs = _split_by_headings(ch)
+        if subs and len(subs) > 1:
+            sizes = sorted(sum(len(p) for p in s["paragraphs"]) for s in subs)
+            med = sizes[len(sizes) // 2]
+            if med >= 200:  # 过滤掉“目录页”那种每行只有标题的假分章
+                for s in subs:
+                    if sum(len(p) for p in s["paragraphs"]) > big_chars * 2:
+                        out.extend(_chunk_by_size(s, chunk_chars))
+                    else:
+                        out.append(s)
+                continue
+        out.extend(_chunk_by_size(ch, chunk_chars))
+    return out
 
 
 # ---------------- 构建任务 ----------------
@@ -314,6 +386,10 @@ def build_bookpack(job_id, epub_path, voice, language, engine):
             src_epub = ensure_epub(src_epub, work)
         _job_update(job_id, stage="parsing", progress_text="解析 EPUB")
         meta, cover_bytes, chapters = parse_epub(src_epub)
+        if (meta.get("title") or "").strip() in ("", "正文", "无题", "Untitled"):
+            fn = os.path.splitext(job.get("filename") or "")[0]
+            if fn:
+                meta["title"] = fn
         if not chapters:
             raise ValueError("EPUB 中未解析到正文段落")
         audio_dir = os.path.join(work, "audio")
@@ -326,7 +402,8 @@ def build_bookpack(job_id, epub_path, voice, language, engine):
         est_audio = total_chars / 4.2
         _job_update(job_id, stage="synth", total_chapters=len(chapters), done_chapters=0,
                     progress_text=f"准备合成 {len(chapters)} 章 / {total_chars} 字（预计音频 {est_audio/60:.0f} 分钟）",
-                    total_chars=total_chars)
+                    total_chars=total_chars,
+                    chapter_titles=[c["title"] for c in chapters])
 
         manifest_chapters = []
         cum_audio = 0.0

@@ -27,6 +27,23 @@ struct JobInfo: Codable {
     var pack_id: String?
 }
 
+struct JobChapterInfo: Codable, Identifiable {
+    var index: Int
+    var title: String
+    var duration: Double?
+    var id: Int { index }
+}
+
+struct JobChaptersInfo: Codable {
+    var job_id: String?
+    var stage: String?
+    var filename: String?
+    var title: String?
+    var total_chapters: Int?
+    var done_chapters: Int?
+    var chapters: [JobChapterInfo]
+}
+
 struct PackInfo: Codable, Identifiable {
     var id: String
     var title: String
@@ -134,6 +151,24 @@ struct TTSClient {
         let (d, resp) = try await URLSession.shared.data(for: r)
         try check(d, resp)
         return try JSONDecoder().decode(JobInfo.self, from: d)
+    }
+
+    /// 边生成边听：已生成完毕的章节列表
+    func jobChapters(id: String) async throws -> JobChaptersInfo {
+        var r = req("/v1/bookpack/jobs/\(id)/chapters")
+        r.timeoutInterval = 12
+        let (d, resp) = try await URLSession.shared.data(for: r)
+        try check(d, resp)
+        return try JSONDecoder().decode(JobChaptersInfo.self, from: d)
+    }
+
+    /// 边生成边听：下载某一章已生成的 m4a
+    func chapterAudio(id: String, index: Int) async throws -> Data {
+        var r = req("/v1/bookpack/jobs/\(id)/chapters/\(index)/audio")
+        r.timeoutInterval = 120
+        let (d, resp) = try await URLSession.shared.data(for: r)
+        try check(d, resp)
+        return d
     }
 
     func packs() async throws -> [PackInfo] {
