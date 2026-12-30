@@ -158,7 +158,7 @@ struct ProgressivePlayerView: View {
                     Text(f).font(.footnote).foregroundColor(.red)
                 }
                 Spacer()
-                Text("电脑每合成完一章，这里会自动播下一章；整本生成完会自动打包存进书架，可离线听。")
+                Text("电脑每合成完一章，这里会自动播下一章；关闭本页后可在书架「正在生成」里继续查看进度和收听，整本生成完会出现在「电脑上的有声书」里，点下载即可离线听。")
                     .font(.caption).foregroundColor(.secondary)
                     .multilineTextAlignment(.center).padding(.horizontal, 24)
             }

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Combine
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
@@ -11,15 +12,29 @@ struct LibraryView: View {
     @State private var showImportSheet = false
     @State private var importURL: URL?
     @State private var remotePacks: [PackInfo] = []
+    @State private var remoteJobs: [JobInfo] = []
+    @State private var listeningJob: JobInfo?
     @State private var downloading: String?
     @State private var remoteMessage: String?
+
+    private let timer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+
+    /// 还在电脑上生成中的任务；已经打包完成的（出现在 packs 里）不重复显示
+    private var generatingJobs: [JobInfo] {
+        remoteJobs.filter { j in
+            let stage = j.stage ?? ""
+            if stage == "done" { return false }
+            let jid = j.job_id ?? ""
+            return !remotePacks.contains { $0.id == jid }
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if library.books.isEmpty && remotePacks.isEmpty {
+                if library.books.isEmpty && remotePacks.isEmpty && generatingJobs.isEmpty {
                     Section {
-                        Text("书架是空的。点右上角 + 导入 .bookpack，或导入 .epub / .mobi / .azw3 / .txt（会发给电脑批量生成有声书后自动下载到本机）。")
+                        Text("书架是空的。点右上角 + 导入 .bookpack，或导入 .epub / .mobi / .azw3 / .txt（会发给电脑生成有声书，生成中也能在这里点进去边生成边听）。")
                             .foregroundColor(.secondary)
                             .font(.footnote)
                     }
@@ -35,6 +50,18 @@ struct LibraryView: View {
                         }
                         .onDelete { idx in
                             idx.map { library.books[$0] }.forEach { library.delete($0) }
+                        }
+                    }
+                }
+                if !generatingJobs.isEmpty {
+                    Section("正在生成（点进去边生成边听）") {
+                        ForEach(generatingJobs) { j in
+                            Button {
+                                listeningJob = j
+                            } label: {
+                                JobProgressRow(job: j)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -84,7 +111,16 @@ struct LibraryView: View {
                 refreshRemote()
                 library.refresh()
             }
-            .sheet(isPresented: $showImportSheet) {
+            .onReceive(timer) { _ in
+                // 书架上有生成中的书时，每 5 秒自动刷新一次进度
+                if !generatingJobs.isEmpty {
+                    refreshRemote()
+                }
+            }
+            .sheet(isPresented: $showImportSheet, onDismiss: {
+                library.refresh()
+                refreshRemote()
+            }) {
                 if let u = importURL {
                     ImportBuildView(fileURL: u, onDone: {
                         showImportSheet = false
@@ -94,6 +130,17 @@ struct LibraryView: View {
                     })
                     .environmentObject(servers)
                     .environmentObject(library)
+                }
+            }
+            .fullScreenCover(item: $listeningJob, onDismiss: {
+                refreshRemote()
+                library.refresh()
+            }) { j in
+                if let cfg = servers.current(), let jid = j.job_id, !jid.isEmpty {
+                    ProgressivePlayerView(jobID: jid, config: cfg)
+                } else {
+                    Text("电脑配置丢失，请回「电脑」页重新选择")
+                        .padding()
                 }
             }
             .alert("导入失败", isPresented: Binding(get: { importError != nil },
@@ -142,19 +189,29 @@ struct LibraryView: View {
     func refreshRemote() {
         guard let cfg = servers.current() else {
             remotePacks = []
+            remoteJobs = []
             return
         }
+        let client = TTSClient(config: cfg)
         Task {
+            var failures: [String] = []
             do {
-                let packs = try await TTSClient(config: cfg).packs()
-                await MainActor.run {
-                    remotePacks = packs
-                    remoteMessage = nil
-                }
+                let packs = try await client.packs()
+                await MainActor.run { remotePacks = packs }
             } catch {
-                await MainActor.run {
-                    remotePacks = []
-                    remoteMessage = "未连上电脑：\(error.localizedDescription)"
+                failures.append("有声书列表：\(error.localizedDescription)")
+            }
+            do {
+                let jobs = try await client.jobs()
+                await MainActor.run { remoteJobs = jobs }
+            } catch {
+                failures.append("生成进度：\(error.localizedDescription)")
+            }
+            await MainActor.run {
+                if remotePacks.isEmpty && remoteJobs.isEmpty {
+                    remoteMessage = failures.isEmpty ? nil : "未连上电脑：" + failures.joined(separator: "；")
+                } else {
+                    remoteMessage = nil
                 }
             }
         }
@@ -178,6 +235,53 @@ struct LibraryView: View {
                 }
             }
         }
+    }
+}
+
+struct JobProgressRow: View {
+    let job: JobInfo
+
+    private var displayTitle: String {
+        if let t = job.title, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return t
+        }
+        if let f = job.filename, !f.isEmpty {
+            return (f as NSString).deletingPathExtension
+        }
+        return "未命名"
+    }
+
+    private var stageText: String {
+        let stage = job.stage ?? ""
+        if stage == "error" { return "生成失败" + (job.error.map { "：\($0)" } ?? "") }
+        if stage == "queued" { return "排队中…" }
+        if stage == "parsing" { return "正在解析书籍…" }
+        if let done = job.done_chapters, let total = job.total_chapters, total > 0 {
+            return "已完成 \(done)/\(total) 章 · 点进去可边生成边听"
+        }
+        return job.progress_text ?? "准备中…"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(displayTitle).font(.headline).lineLimit(2)
+                Spacer()
+                Image(systemName: "headphones").foregroundColor(.accentColor)
+            }
+            if let done = job.done_chapters, let total = job.total_chapters, total > 0,
+               (job.stage ?? "") != "error" {
+                ProgressView(value: Double(done), total: Double(total))
+            } else if (job.stage ?? "") != "error" {
+                ProgressView()
+            }
+            Text(stageText)
+                .font(.caption)
+                .foregroundColor((job.stage ?? "") == "error" ? .red : .secondary)
+                .lineLimit(2)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
     }
 }
 

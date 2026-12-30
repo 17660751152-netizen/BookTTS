@@ -11,12 +11,13 @@ struct ServerInfo: Codable {
     var port: Int?
 }
 
-struct JobInfo: Codable {
+struct JobInfo: Codable, Identifiable {
     var job_id: String?
     var stage: String?
     var percent: Double?
     var progress_text: String?
     var title: String?
+    var filename: String?
     var author: String?
     var size: Int64?
     var duration: Double?
@@ -25,6 +26,7 @@ struct JobInfo: Codable {
     var total_chapters: Int?
     var eta_seconds: Double?
     var pack_id: String?
+    var id: String { job_id ?? "" }
 }
 
 struct JobChapterInfo: Codable, Identifiable {
@@ -143,6 +145,16 @@ struct TTSClient {
         try check(d, resp)
         struct R: Codable { var job_id: String }
         return try JSONDecoder().decode(R.self, from: d).job_id
+    }
+
+    /// 电脑端所有生成任务（含正在生成和已完成的）
+    func jobs() async throws -> [JobInfo] {
+        var r = req("/v1/bookpack/jobs")
+        r.timeoutInterval = 10
+        let (d, resp) = try await URLSession.shared.data(for: r)
+        try check(d, resp)
+        struct R: Codable { var jobs: [JobInfo] }
+        return try JSONDecoder().decode(R.self, from: d).jobs
     }
 
     func job(id: String) async throws -> JobInfo {
