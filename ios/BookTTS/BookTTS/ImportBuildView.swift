@@ -49,20 +49,20 @@ struct ImportBuildView: View {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
-        if let v = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemIsDownloadedKey]),
-           v.isUbiquitousItem == true, v.ubiquitousItemIsDownloaded != true {
+        if let v = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+           v.isUbiquitousItem == true, v.ubiquitousItemDownloadingStatus != .current {
             try? FileManager.default.startDownloadingUbiquitousItem(at: url)
             let deadline = Date().addingTimeInterval(180)
             while Date() < deadline {
-                if let st = try? url.resourceValues(forKeys: [.ubiquitousItemIsDownloadedKey]),
-                   st.ubiquitousItemIsDownloaded == true {
+                if let st = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+                   st.ubiquitousItemDownloadingStatus == .current {
                     break
                 }
                 await MainActor.run { status = "这本书还在 iCloud，正在下载到手机…" }
                 try await Task.sleep(nanoseconds: 500_000_000)
             }
-            if let st = try? url.resourceValues(forKeys: [.ubiquitousItemIsDownloadedKey]),
-               st.ubiquitousItemIsDownloaded != true {
+            if let st = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+               st.ubiquitousItemDownloadingStatus != .current {
                 throw NSError(domain: "BookTTS", code: 3, userInfo: [NSLocalizedDescriptionKey: "这本书还在 iCloud 里没下载到手机，App 没法读取。请先在「文件」App 里点文件旁的云朵图标等它下载完成（云朵消失），或把文件拷贝到「我的 iPhone」后再导入。"])
             }
         }
