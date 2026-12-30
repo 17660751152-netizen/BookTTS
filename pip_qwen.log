@@ -1,0 +1,12 @@
+Looking in indexes: https://mirrors.aliyun.com/pypi/simple/
+Collecting qwen-tts
+  Downloading https://mirrors.aliyun.com/pypi/packages/31/01/95f3ae26f5b7eb2105f69ad2c15af5a28b9ebdd1258a0b27541f5ebd6225/qwen_tts-0.1.1-py3-none-any.whl (113 kB)
+     ------------------------------------- 113.5/113.5 kB 24.0 kB/s eta 0:00:00
+Collecting transformers==4.57.3 (from qwen-tts)
+  Downloading https://mirrors.aliyun.com/pypi/packages/6a/6b/2f416568b3c4c91c96e5a365d164f8a4a4a88030aa8ab4644181fdadce97/transformers-4.57.3-py3-none-any.whl (12.0 MB)
+     -------------------------------------- 12.0/12.0 MB 128.6 kB/s eta 0:00:00
+Collecting accelerate==1.12.0 (from qwen-tts)
+  Downloading https://mirrors.aliyun.com/pypi/packages/9f/d2/c581486aa6c4fbd7394c23c47b83fa1a919d34194e16944241daf9e762dd/accelerate-1.12.0-py3-none-any.whl (380 kB)
+     ------------------------------------- 380.9/380.9 kB 22.6 kB/s eta 0:00:00
+Collecting gradio (from qwen-tts)
+  Downloading https://mirrors.aliyun.com/pypi/packages/b0/68/8d7c3fb68ff273118130291303433128f40a15b6d98d3d3690f43193370a/gradio-6.34.0-py3-none-any.whl (31.4 MB)

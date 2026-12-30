@@ -1,0 +1,56 @@
+name: build-ios-unsigned
+
+on:
+  push:
+    paths:
+      - 'ios/**'
+      - 'BookTTS-ios.zip'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack source zip (if repo only has the zip)
+        run: |
+          if [ ! -f ios/BookTTS/project.yml ] && [ -f BookTTS-ios.zip ]; then
+            unzip -q BookTTS-ios.zip
+          fi
+          ls -la
+          ls -la ios/BookTTS
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios/BookTTS
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        working-directory: ios/BookTTS
+        run: |
+          set -o pipefail
+          xcodebuild -project BookTTS.xcodeproj -scheme BookTTS -configuration Release \
+            -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee /tmp/xcodebuild.log | tail -n 60
+
+      - name: Package unsigned ipa
+        working-directory: ios/BookTTS
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)
+          echo "app=$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -r BookTTS-unsigned.ipa Payload
+          ls -la BookTTS-unsigned.ipa
+
+      - name: Upload ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BookTTS-unsigned-ipa
+          path: ios/BookTTS/BookTTS-unsigned.ipa
+          retention-days: 30

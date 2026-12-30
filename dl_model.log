@@ -1,0 +1,13 @@
+17:45:19 ok small .gitattributes 2247
+17:45:20 ok small README.md 3263
+17:45:23 ok small config.json 4908
+17:45:23 ok small configuration.json 47
+17:45:26 ok small generation_config.json 245
+17:45:36 ok small merges.txt 1671839
+17:45:40 ok small preprocessor_config.json 127
+17:45:43 ok small speech_tokenizer/config.json 2336
+17:45:44 ok small speech_tokenizer/configuration.json 76
+17:45:47 ok small speech_tokenizer/preprocessor_config.json 234
+17:45:50 ok small tokenizer_config.json 7344
+17:46:11 ok small vocab.json 2776833
+17:46:11 start big model.safetensors 1811626576
