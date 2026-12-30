@@ -6,6 +6,7 @@ struct LibraryView: View {
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var servers: ServerStore
     @State private var showImporter = false
+    @StateObject private var pickerCoord = DocumentPickerCoordinator()
     @State private var importError: String?
     @State private var showImportSheet = false
     @State private var importURL: URL?
@@ -74,7 +75,7 @@ struct LibraryView: View {
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { showImporter = true } label: {
+                    Button { pickFile() } label: {
                         Image(systemName: "plus")
                     }
                 }
@@ -82,10 +83,6 @@ struct LibraryView: View {
             .refreshable {
                 refreshRemote()
                 library.refresh()
-            }
-            .fileImporter(isPresented: $showImporter,
-                          allowedContentTypes: UTType.importableTypes) { res in
-                handleImport(res)
             }
             .sheet(isPresented: $showImportSheet) {
                 if let u = importURL {
@@ -112,6 +109,12 @@ struct LibraryView: View {
         }
     }
 
+    func pickFile() {
+        DocumentPickerPresenter.present(coordinator: pickerCoord) { url in
+            handleImport(.success(url))
+        } onCancel: {}
+    }
+
     func handleImport(_ res: Result<URL, Error>) {
         switch res {
         case .failure(let e):
@@ -119,14 +122,19 @@ struct LibraryView: View {
         case .success(let url):
             let ext = url.pathExtension.lowercased()
             if UTType.uploadBuildExts.contains(ext) {
-                importURL = url
-                showImportSheet = true
-            } else {
+                // 等系统文件选择器收起后再弹上传页面
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    importURL = url
+                    showImportSheet = true
+                }
+            } else if ext == "bookpack" || ext == "zip" {
                 do {
                     try library.importBookpack(from: url)
                 } catch {
                     importError = error.localizedDescription
                 }
+            } else {
+                importError = "不支持的文件类型：.\(ext)。目前支持 .epub / .mobi / .azw3 / .azw / .prc / .txt / .bookpack"
             }
         }
     }
