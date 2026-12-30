@@ -44,6 +44,47 @@ struct ImportBuildView: View {
         }
     }
 
+    /// 读取文件 App 选中的文件；iCloud 占位文件先触发并等待下载，再通过 NSFileCoordinator 读取
+    func readPickedFile(_ url: URL) async throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        if let v = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemIsDownloadedKey]),
+           v.isUbiquitousItem == true, v.ubiquitousItemIsDownloaded != true {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+            let deadline = Date().addingTimeInterval(180)
+            while Date() < deadline {
+                if let st = try? url.resourceValues(forKeys: [.ubiquitousItemIsDownloadedKey]),
+                   st.ubiquitousItemIsDownloaded == true {
+                    break
+                }
+                await MainActor.run { status = "这本书还在 iCloud，正在下载到手机…" }
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            if let st = try? url.resourceValues(forKeys: [.ubiquitousItemIsDownloadedKey]),
+               st.ubiquitousItemIsDownloaded != true {
+                throw NSError(domain: "BookTTS", code: 3, userInfo: [NSLocalizedDescriptionKey: "这本书还在 iCloud 里没下载到手机，App 没法读取。请先在「文件」App 里点文件旁的云朵图标等它下载完成（云朵消失），或把文件拷贝到「我的 iPhone」后再导入。"])
+            }
+        }
+
+        await MainActor.run { status = "正在读取文件…" }
+        var coordError: NSError?
+        var result: Result<Data, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { tmpURL in
+            result = Result { try Data(contentsOf: tmpURL) }
+        }
+        if let e = coordError { throw e }
+        guard let r = result else {
+            throw NSError(domain: "BookTTS", code: 4, userInfo: [NSLocalizedDescriptionKey: "读不到这个文件。如果它在 iCloud 里，请先下载到本机或拷贝到「我的 iPhone」后再试。"])
+        }
+        let data = try r.get()
+        if data.isEmpty {
+            throw NSError(domain: "BookTTS", code: 5, userInfo: [NSLocalizedDescriptionKey: "读到的文件是空的，可能还没下载完，请稍后再试。"])
+        }
+        await MainActor.run { status = "上传到电脑…" }
+        return data
+    }
+
     func start() {
         guard let cfg = servers.current() else {
             errorText = "请先在「电脑」页添加并选中一台电脑"
@@ -52,9 +93,7 @@ struct ImportBuildView: View {
         running = true
         Task {
             do {
-                let scoped = fileURL.startAccessingSecurityScopedResource()
-                defer { if scoped { fileURL.stopAccessingSecurityScopedResource() } }
-                let data = try Data(contentsOf: fileURL)
+                let data = try await readPickedFile(fileURL)
                 let client = TTSClient(config: cfg)
                 let jobID = try await client.uploadEpub(data: data, filename: fileURL.lastPathComponent)
                 while true {
