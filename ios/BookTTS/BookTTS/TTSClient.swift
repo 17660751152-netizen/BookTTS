@@ -26,6 +26,7 @@ struct JobInfo: Codable, Identifiable {
     var total_chapters: Int?
     var eta_seconds: Double?
     var pack_id: String?
+    var chapter_titles: [String]?
     var id: String { job_id ?? "" }
 }
 
@@ -33,6 +34,7 @@ struct JobChapterInfo: Codable, Identifiable {
     var index: Int
     var title: String
     var duration: Double?
+    var generated: Bool?
     var id: Int { index }
 }
 

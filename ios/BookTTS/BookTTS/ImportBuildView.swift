@@ -56,7 +56,9 @@ struct ImportBuildView: View {
                 if jobDone { onDone() }
             }) {
                 if let jid = jobID, let cfg = servers.current() {
-                    ProgressivePlayerView(jobID: jid, config: cfg)
+                    NavigationStack {
+                        ListenView(source: .job(jobID: jid, config: cfg), onClose: { showPlayer = false })
+                    }
                 }
             }
         }

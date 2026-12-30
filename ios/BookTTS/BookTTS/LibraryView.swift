@@ -43,7 +43,7 @@ struct LibraryView: View {
                     Section("本地书籍（可离线收听）") {
                         ForEach(library.books) { book in
                             NavigationLink {
-                                BookDetailView(book: book)
+                                ListenView(source: .local(book))
                             } label: {
                                 BookRow(book: book, library: library)
                             }
@@ -144,7 +144,9 @@ struct LibraryView: View {
                 library.refresh()
             }) { j in
                 if let cfg = servers.current(), let jid = j.job_id, !jid.isEmpty {
-                    ProgressivePlayerView(jobID: jid, config: cfg)
+                    NavigationStack {
+                        ListenView(source: .job(jobID: jid, config: cfg), onClose: { listeningJob = nil })
+                    }
                 } else {
                     Text("电脑配置丢失，请回「电脑」页重新选择")
                         .padding()

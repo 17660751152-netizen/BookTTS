@@ -373,25 +373,30 @@ def bookpack_job_chapters(job_id: str, authorization: str = Header(None), x_toke
     work = os.path.join(builder.WORK_DIR, job_id)
     titles = j.get("chapter_titles") or []
     done = int(j.get("done_chapters") or 0)
+    total = int(j.get("total_chapters") or len(titles) or done)
     chapters = []
-    for i in range(done):
+    generated_count = 0
+    for i in range(max(total, done)):
         idx = i + 1
-        m4a = os.path.join(work, "audio", f"{idx:04d}.m4a")
-        if not os.path.exists(m4a):
-            continue
-        title = titles[i] if i < len(titles) else f"第{idx}节"
+        title = titles[i] if i < len(titles) and titles[i] else f"第{idx}节"
         dur = None
-        try:
-            tl = json.load(open(os.path.join(work, "timeline", f"{idx:04d}.json"), encoding="utf-8"))
-            title = tl.get("title") or title
-            dur = tl.get("duration")
-        except Exception:
-            pass
-        chapters.append({"index": i, "title": title, "duration": dur})
+        generated = False
+        if i < done:
+            m4a = os.path.join(work, "audio", f"{idx:04d}.m4a")
+            if os.path.exists(m4a):
+                generated = True
+                generated_count += 1
+                try:
+                    tl = json.load(open(os.path.join(work, "timeline", f"{idx:04d}.json"), encoding="utf-8"))
+                    title = tl.get("title") or title
+                    dur = tl.get("duration")
+                except Exception:
+                    pass
+        chapters.append({"index": i, "title": title, "duration": dur, "generated": generated})
     return {"job_id": job_id, "stage": j.get("stage"), "filename": j.get("filename"),
             "title": j.get("title") or "",
-            "total_chapters": j.get("total_chapters") or len(titles),
-            "done_chapters": done, "chapters": chapters}
+            "total_chapters": total,
+            "done_chapters": generated_count, "chapters": chapters}
 
 
 @app.get("/v1/bookpack/jobs/{job_id}/chapters/{idx}/audio")
