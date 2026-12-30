@@ -1,0 +1,29 @@
+workflows:
+  ios-unsigned:
+    name: BookTTS iOS 未签名 IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - name: Generate and build unsigned IPA
+        script: |
+          set -e
+          cd ios/BookTTS
+          xcodegen generate
+          xcodebuild -project BookTTS.xcodeproj -scheme BookTTS -configuration Release \
+            -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tail -n 80
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)
+          echo "app=$APP"
+          mkdir -p "$CM_BUILD_DIR/build/ios/ipa"
+          rm -rf Payload && mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry "$CM_BUILD_DIR/build/ios/ipa/BookTTS-unsigned.ipa" Payload
+          ls -la "$CM_BUILD_DIR/build/ios/ipa/"
+    artifacts:
+      - build/ios/ipa/*.ipa
