@@ -18,7 +18,7 @@ struct LibraryView: View {
             List {
                 if library.books.isEmpty && remotePacks.isEmpty {
                     Section {
-                        Text("书架是空的。点右上角 + 导入 .bookpack，或导入 .epub（会发给电脑批量生成有声书后自动下载到本机）。")
+                        Text("书架是空的。点右上角 + 导入 .bookpack，或导入 .epub / .mobi / .azw3 / .txt（会发给电脑批量生成有声书后自动下载到本机）。")
                             .foregroundColor(.secondary)
                             .font(.footnote)
                     }
@@ -84,7 +84,7 @@ struct LibraryView: View {
                 library.refresh()
             }
             .fileImporter(isPresented: $showImporter,
-                          allowedContentTypes: [.bookpack, .zip, .epubBook]) { res in
+                          allowedContentTypes: UTType.importableTypes) { res in
                 handleImport(res)
             }
             .sheet(isPresented: $showImportSheet) {
@@ -118,7 +118,7 @@ struct LibraryView: View {
             importError = e.localizedDescription
         case .success(let url):
             let ext = url.pathExtension.lowercased()
-            if ext == "epub" {
+            if UTType.uploadBuildExts.contains(ext) {
                 importURL = url
                 showImportSheet = true
             } else {

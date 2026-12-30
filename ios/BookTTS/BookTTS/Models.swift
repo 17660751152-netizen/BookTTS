@@ -4,6 +4,13 @@ import UniformTypeIdentifiers
 extension UTType {
     static let bookpack = UTType(importedAs: "com.booktts.bookpack")
     static let epubBook = UTType(filenameExtension: "epub") ?? UTType(importedAs: "org.idpf.epub-container")
+    static let mobiBook = UTType(filenameExtension: "mobi") ?? UTType(importedAs: "com.amazon.mobi8-ebook")
+    static let azw3Book = UTType(filenameExtension: "azw3") ?? UTType(importedAs: "com.amazon.mobi8-ebook")
+    static let azwBook = UTType(filenameExtension: "azw") ?? UTType(importedAs: "com.amazon.mobi8-ebook")
+    static let prcBook = UTType(filenameExtension: "prc") ?? UTType(importedAs: "com.amazon.mobi8-ebook")
+    static let txtBook = UTType(filenameExtension: "txt") ?? UTType.plainText
+    static let importableTypes: [UTType] = [.bookpack, .zip, .epubBook, .mobiBook, .azw3Book, .azwBook, .prcBook, .txtBook]
+    static let uploadBuildExts: Set<String> = ["epub", "mobi", "azw3", "azw", "prc", "txt"]
 }
 
 struct ServerConfig: Codable, Equatable, Identifiable {
