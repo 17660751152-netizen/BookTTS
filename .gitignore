@@ -19,3 +19,9 @@ __pycache__/
 token.txt
 
 venv/
+
+.gh_token
+edge_ci/
+gh_*.py
+fw_fix.ps1
+
