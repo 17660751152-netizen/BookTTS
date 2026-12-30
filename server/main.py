@@ -292,7 +292,11 @@ async def bookpack_build(file: UploadFile = File(...), voice: str = Form(DEFAULT
     if len(data) > 300 * 1024 * 1024:
         raise HTTPException(413, "file too large (>300MB)")
     job_id = uuid.uuid4().hex[:12]
-    up = os.path.join(builder.UPLOAD_DIR, job_id + ".epub")
+    raw_name = file.filename or "book.epub"
+    ext = os.path.splitext(raw_name)[1].lower()
+    if ext not in (".epub", ".mobi", ".azw3", ".azw", ".prc", ".txt"):
+        ext = ".epub"
+    up = os.path.join(builder.UPLOAD_DIR, job_id + ext)
     with open(up, "wb") as f:
         f.write(data)
     with builder.JOBS_LOCK:

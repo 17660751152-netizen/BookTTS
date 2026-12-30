@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """BookTTS bookpack 构建器：EPUB → 章节 m4a(AAC 64k mono) + 时间轴 JSON + manifest → .bookpack(zip)。"""
-import os, re, io, json, time, uuid, zipfile, posixpath, threading, subprocess, html as _html
+import os, re, io, json, time, uuid, zipfile, posixpath, threading, subprocess, shutil, html as _html
 from datetime import datetime
 
 ROOT = r"D:\BookTTS"
@@ -16,6 +16,153 @@ PAUSE_BETWEEN_CHAPTERS = 0.0
 _tag_re = re.compile(r'<[^>]+>')
 _p_re = re.compile(r'<(p|div|blockquote|li)\b[^>]*>(.*?)</\1>', re.S | re.I)
 _h_re = re.compile(r'<(h[1-4])\b[^>]*>(.*?)</\1>', re.S | re.I)
+
+# ---------------- 繁体 → 简体（OpenCC，可选） ----------------
+_cc = None
+_cc_failed = False
+
+
+def to_simplified(s: str) -> str:
+    global _cc, _cc_failed
+    if not s or _cc_failed:
+        return s
+    try:
+        if _cc is None:
+            from opencc import OpenCC
+            _cc = OpenCC("t2s")
+        return _cc.convert(s)
+    except Exception:
+        _cc_failed = True
+        return s
+
+
+# ---------------- MOBI / AZW3 / TXT → EPUB（Calibre ebook-convert） ----------------
+_MODIFIABLE_EXTS = (".mobi", ".azw3", ".azw", ".prc", ".txt")
+
+
+def _ebook_convert_bin():
+    import shutil
+    cands = [shutil.which("ebook-convert"),
+             os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Calibre2", "ebook-convert.exe"),
+             os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Calibre2", "ebook-convert.exe")]
+    for p in cands:
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def is_epub_file(path: str) -> bool:
+    try:
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as z:
+                return "META-INF/container.xml" in z.namelist()
+    except Exception:
+        pass
+    return False
+
+
+def _read_text_any(path: str) -> str:
+    raw = open(path, "rb").read()
+    for enc in ("utf-8", "utf-8-sig", "gb18030", "big5", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("utf-8", "ignore")
+
+
+def _split_html_chapters(txt: str):
+    """把单个 HTML 按 <h1>/<h2> 切成章节 [(title, html_body), ...]。"""
+    m = re.search(r'<title[^>]*>(.*?)</title>', txt, re.S | re.I)
+    title = _clean(m.group(1)) if m else ""
+    mb = re.search(r'<body[^>]*>(.*)</body>', txt, re.S | re.I)
+    body = mb.group(1) if mb else txt
+    parts = re.split(r'(?=<h[12]\b)', body, flags=re.I)
+    chapters = []
+    for p in parts:
+        hm = re.match(r'\s*<h[12]\b[^>]*>(.*?)</h[12]>', p, re.S | re.I)
+        ct = _clean(hm.group(1)) if hm else ""
+        if not _clean(p):
+            continue
+        if not chapters:
+            chapters.append([ct or title or "正文", p])
+        elif hm:
+            chapters.append([ct, p])
+        else:
+            chapters[-1][1] += "\n" + p
+    if not chapters:
+        chapters = [[title or "正文", body]]
+    if not title:
+        title = chapters[0][0] or "book"
+    return title, chapters
+
+
+def _html_to_epub(html_path: str, out_epub: str) -> str:
+    """把 kindleunpack 抽出的 HTML 包成最小可用 EPUB（单章/按 h1h2 分章）。"""
+    txt = _read_text_any(html_path)
+    title, chapters = _split_html_chapters(txt)
+    tmp = out_epub + ".part"
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+        z.writestr("META-INF/container.xml",
+                   '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                   '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+                   '</rootfiles></container>')
+        items, spine = [], []
+        for i, (ct, body) in enumerate(chapters, 1):
+            hid = "ch%04d.html" % i
+            doc = ('<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml">'
+                   '<head><meta charset="utf-8"/><title>%s</title></head><body>%s</body></html>'
+                   % (_html.escape(ct or title), body))
+            z.writestr("OEBPS/" + hid, doc)
+            items.append('<item id="c%d" href="%s" media-type="application/xhtml+xml"/>' % (i, hid))
+            spine.append('<itemref idref="c%d"/>' % i)
+        opf = ('<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" '
+               'unique-identifier="id" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+               '<dc:title>%s</dc:title></metadata><manifest>%s</manifest><spine>%s</spine></package>'
+               % (_html.escape(title), "".join(items), "".join(spine)))
+        z.writestr("OEBPS/content.opf", opf)
+    os.replace(tmp, out_epub)
+    return out_epub
+
+
+def ensure_epub(src_path: str, work_dir: str) -> str:
+    """把 MOBI/AZW3 转为 EPUB：纯 Python（mobi/kindleunpack）优先，失败再试 Calibre；已是 EPUB 原样返回。"""
+    if is_epub_file(src_path):
+        return src_path
+    os.makedirs(work_dir, exist_ok=True)
+    out = os.path.join(work_dir, "converted.epub")
+    if os.path.exists(out):
+        os.remove(out)
+    err = None
+    # 1) 纯 Python 路线：mobi.extract → 直接得到 epub（KF8/mobi8）或 html（mobi7）
+    try:
+        import mobi as _mobi_lib
+        tempdir, fp = _mobi_lib.extract(src_path)
+        try:
+            if fp.lower().endswith(".epub") and os.path.exists(fp):
+                shutil.copyfile(fp, out)
+            elif os.path.exists(fp):
+                _html_to_epub(fp, out)
+        finally:
+            shutil.rmtree(tempdir, ignore_errors=True)
+        if os.path.exists(out) and os.path.getsize(out) > 100:
+            return out
+    except Exception as e:  # noqa
+        err = e
+    # 2) 备用：Calibre ebook-convert（若电脑装了 Calibre）
+    exe = _ebook_convert_bin()
+    if exe:
+        if os.path.exists(out):
+            os.remove(out)
+        r = subprocess.run([exe, src_path, out],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           creationflags=0x08000000, timeout=900)
+        if r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 100:
+            return out
+        tail = (r.stdout or b"").decode("utf-8", "ignore")[-300:]
+        err = err or RuntimeError(tail)
+    raise ValueError("MOBI/AZW3 转换失败：%s" % (err or "未知错误"))
 
 
 def _clean(s: str) -> str:
@@ -76,8 +223,8 @@ def parse_epub(path: str):
         mm = re.search(rf'<(?:dc:)?{tag}[^>]*>(.*?)</(?:dc:)?{tag}>', opf, re.S | re.I)
         return _clean(mm.group(1)) if mm else ""
 
-    meta = {"title": find_text("title") or os.path.splitext(os.path.basename(path))[0],
-            "author": find_text("creator")}
+    meta = {"title": to_simplified(find_text("title")) or os.path.splitext(os.path.basename(path))[0],
+            "author": to_simplified(find_text("creator"))}
 
     manifest = {}
     cover_href = None
@@ -114,6 +261,8 @@ def parse_epub(path: str):
         except KeyError:
             continue
         title, paras = _extract_html(raw)
+        title = to_simplified(title)
+        paras = [to_simplified(p) for p in paras]
         if not paras:
             continue
         if not title:
@@ -156,12 +305,17 @@ def build_bookpack(job_id, epub_path, voice, language, engine):
     t0 = time.time()
     job = get_job(job_id)
     try:
-        _job_update(job_id, stage="parsing", progress_text="解析 EPUB")
-        meta, cover_bytes, chapters = parse_epub(epub_path)
-        if not chapters:
-            raise ValueError("EPUB 中未解析到正文段落")
         pack_id = job_id
         work = os.path.join(WORK_DIR, pack_id)
+        os.makedirs(work, exist_ok=True)
+        src_epub = epub_path
+        if not is_epub_file(src_epub):
+            _job_update(job_id, stage="parsing", progress_text="正在转换成 EPUB（MOBI/AZW3→EPUB）…")
+            src_epub = ensure_epub(src_epub, work)
+        _job_update(job_id, stage="parsing", progress_text="解析 EPUB")
+        meta, cover_bytes, chapters = parse_epub(src_epub)
+        if not chapters:
+            raise ValueError("EPUB 中未解析到正文段落")
         audio_dir = os.path.join(work, "audio")
         tl_dir = os.path.join(work, "timeline")
         os.makedirs(audio_dir, exist_ok=True)

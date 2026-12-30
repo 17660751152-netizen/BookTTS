@@ -268,11 +268,11 @@ class App:
 
         row = ttk.Frame(tab1)
         row.pack(fill="x")
-        ttk.Label(row, text="EPUB 文件：").pack(side="left")
+        ttk.Label(row, text="电子书文件：").pack(side="left")
         self.var_file = tk.StringVar()
         self.ent_file = ttk.Entry(row, textvariable=self.var_file, width=62)
         self.ent_file.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        ttk.Button(row, text="选择 EPUB…", command=self.pick_epub).pack(side="left")
+        ttk.Button(row, text="选择电子书…", command=self.pick_epub).pack(side="left")
 
         row2 = ttk.Frame(tab1)
         row2.pack(fill="x", pady=(10, 0))
@@ -297,7 +297,7 @@ class App:
         self.pb.pack(side="left", fill="x", expand=True)
         self.lbl_pct = ttk.Label(prog, text="0%", width=7, anchor="e")
         self.lbl_pct.pack(side="left", padx=(8, 0))
-        self.lbl_progress = ttk.Label(tab1, text="空闲：选一本 EPUB 点「开始生成」即可。", foreground="#444")
+        self.lbl_progress = ttk.Label(tab1, text="空闲：选一本 EPUB / MOBI / AZW3 点「开始生成」即可（MOBI 会自动转 EPUB 并把繁体转简体）。", foreground="#444")
         self.lbl_progress.pack(fill="x", pady=(2, 8))
 
         cols = ("time", "file", "stage", "pct", "eta")
@@ -581,7 +581,10 @@ class App:
 
     # ---------------- 生成有声书
     def pick_epub(self):
-        p = filedialog.askopenfilename(title="选择 EPUB 文件", filetypes=[("EPUB 电子书", "*.epub"), ("所有文件", "*.*")])
+        p = filedialog.askopenfilename(
+            title="选择电子书（EPUB / MOBI / AZW3 / TXT，MOBI 会自动转 EPUB 并繁转简）",
+            filetypes=[("电子书", "*.epub *.mobi *.azw3 *.azw *.prc *.txt"), ("EPUB", "*.epub"),
+                       ("MOBI / AZW3", "*.mobi *.azw3 *.azw *.prc"), ("所有文件", "*.*")])
         if p:
             self.var_file.set(p)
             self.log("已选择：" + p)
@@ -603,7 +606,7 @@ class App:
     def start_build(self):
         path = self.var_file.get().strip()
         if not path or not os.path.exists(path):
-            messagebox.showwarning("BookTTS", "请先选择一个 EPUB 文件。"); return
+            messagebox.showwarning("BookTTS", "请先选择一本电子书（EPUB / MOBI / AZW3）。"); return
         h = self.snap.get("health") if self.snap else None
         if not (h and h.get("model_ready")):
             messagebox.showwarning("BookTTS", "服务还没准备好（模型加载中或服务未启动），请稍等几秒再试。"); return
@@ -616,9 +619,10 @@ class App:
                 self.log("上传并开始生成：%s（音色 %s，语言 %s）" % (os.path.basename(path), voice, lang))
                 with open(path, "rb") as f:
                     data = f.read()
+                mime = "application/epub+zip" if path.lower().endswith(".epub") else "application/octet-stream"
                 body, ctype = multipart(
                     {"voice": voice, "language": lang},
-                    {"file": (os.path.basename(path), data, "application/epub+zip")})
+                    {"file": (os.path.basename(path), data, mime)})
                 res = api("POST", "/v1/bookpack/build", data=body,
                           headers={"Content-Type": ctype}, timeout=600)
                 jid = res.get("job_id")
